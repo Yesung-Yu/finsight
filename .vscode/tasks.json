@@ -1,0 +1,17 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "일반 실행 (localhost)",
+      "type": "shell",
+      "command": ".\\.venv\\Scripts\\streamlit.exe run app.py",
+      "problemMatcher": []
+    },
+    {
+      "label": "캐시 채우기 (시연 종목)",
+      "type": "shell",
+      "command": ".\\.venv\\Scripts\\python.exe scripts\\warm_cache.py",
+      "problemMatcher": []
+    }
+  ]
+}
