@@ -55,7 +55,7 @@ with st.sidebar:
     cached_box = st.container()
 
 # ---------- 상단 검색 (FR-1) ----------
-top_left, top_right = st.columns([3, 2])
+top_left, top_right = st.columns([11, 10], gap="large")  # 아래 2단과 같은 비율로 맞춘다
 with top_left:
     query = st.text_input("종목 검색", key="query", placeholder="종목명 또는 종목코드 (예: 삼성전자, 005930)",
                           label_visibility="collapsed")
@@ -94,9 +94,7 @@ if view.prices.empty and not view.news:
         st.caption(e)
     finish()
 
-# ---------- 캐시 안내 (FR-8) ----------
-if view.from_cache and view.updated_at:
-    st.info(f"저장된 데이터 ({view.updated_at[:10]} 기준)", icon="💾")
+# ---------- 수집 오류 안내 ----------
 for e in view.errors:
     st.caption(f"⚠️ {e}")
 

@@ -50,6 +50,7 @@
 
 ## 구현 시 주의
 
+- 사이드바를 여는 버튼이 `stToolbar` 안에 있으므로 툴바 전체가 아니라 `stToolbarActions`만 숨긴다.
 - `save_prices`에서 값을 `float`/`int`로 변환한다. numpy 정수를 그대로 넣으면 SQLite에 blob으로 저장된다.
 - Streamlit의 `use_container_width`는 지원 중단되었으므로 `width="stretch"`를 쓴다.
 - `AppTest.from_file`에는 절대 경로를 넘긴다.
