@@ -5,14 +5,11 @@
 # [전체 흐름] Streamlit은 사용자가 버튼을 누르거나 값을 입력할 때마다 이 파일을 위에서 아래로 다시 실행한다.
 # 그래서 한 번만 해야 할 일(DB 연결, 모델 로딩)은 st.cache_resource로 저장해 두고 다시 만들지 않는다.
 # 실행 순서: 설정 → DB·모델 준비 → 사이드바 → 검색창 → 종목 찾기 → 데이터 준비(service.get_view) → 화면 그리기.
-import os
 import threading
 
 import streamlit as st
 
 from src import db, market, service, ui
-
-KIOSK = os.environ.get("FINSIGHT_KIOSK") == "1"  # 전시 모드: 여러 명이 접속하므로 새로고침 버튼을 숨긴다
 
 # Streamlit 명령 중 가장 먼저 호출해야 한다. page_title이 브라우저 탭 제목이 된다.
 st.set_page_config(page_title="주식 뉴스 요약 · 투자 보조", page_icon="📈", layout="wide")
@@ -69,11 +66,9 @@ def finish() -> None:
 
 # ---------- 사이드바 (FR-9) ----------
 with st.sidebar:
-    refresh = False
-    if not KIOSK:
-        st.subheader("관리")
-        refresh = st.button("데이터 새로고침", width="stretch", type="primary",
-                            help="선택한 종목의 시세와 뉴스를 다시 수집합니다.")
+    st.subheader("관리")
+    refresh = st.button("데이터 새로고침", width="stretch", type="primary",
+                        help="선택한 종목의 시세와 뉴스를 다시 수집합니다.")
     if summarizer is None or analyzer is None:
         st.warning("AI 모델을 불러오지 못해 새 뉴스는 요약·판정 없이 표시됩니다.")
     # 빈 자리만 만들어 두고 내용은 finish()에서 채운다.
@@ -124,9 +119,7 @@ else:
 
 # 경우 3: 시세도 뉴스도 없음(인터넷이 안 되고 저장된 적도 없는 종목) → 오류를 보여 주고 끝낸다.
 if view.prices.empty and not view.news:
-    st.error("데이터를 가져오지 못했고 저장된 데이터도 없습니다. 인터넷 연결을 확인해 주세요."
-             if KIOSK else
-             "데이터를 가져오지 못했고 저장된 데이터도 없습니다. 인터넷 연결을 확인한 뒤 '데이터 새로고침'을 눌러 주세요.")
+    st.error("데이터를 가져오지 못했고 저장된 데이터도 없습니다. 인터넷 연결을 확인한 뒤 '데이터 새로고침'을 눌러 주세요.")
     for e in view.errors:
         st.caption(e)
     finish()

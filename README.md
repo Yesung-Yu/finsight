@@ -43,28 +43,11 @@ KRX 계정이 없으면 내장 시연 종목 20개만 이름으로 검색되고(
 한 번 채워 두면 인터넷 없이도 캐시된 종목의 모든 영역이 표시됩니다. 오늘 갱신한 종목은 다시 수집하지 않으므로 **시연 당일 아침에 한 번 더 실행**하세요.
 캐시 DB(`data/*.db`)는 Git에 올라가지 않으니 PC를 바꾸면 다시 채워야 합니다.
 
-## 전시 실행 (휴대폰 접속)
-
-관람객이 QR을 스캔해 휴대폰으로 접속합니다. 전시 모드에서는 "데이터 새로고침" 버튼이 숨겨지고, 새 종목 수집은 한 번에 하나씩만 처리됩니다.
-
-| 방식 | 명령 / 파일 | 접속 조건 |
-| --- | --- | --- |
-| **터널 (권장)** | `.\scripts\serve_kiosk.ps1 -Tunnel` 또는 `전시 실행(터널).bat` | PC만 인터넷에 연결되면 됩니다. 관람객은 자기 데이터로 접속합니다. |
-| 핫스팟 (예비) | `.\scripts\serve_kiosk.ps1` 또는 `전시 실행(핫스팟).bat` | PC와 휴대폰이 같은 핫스팟에 연결돼야 합니다. 인터넷이 끊겨도 됩니다. |
-
-1. 실행하면 프로젝트 폴더에 `qr.png`가 만들어집니다. 화면에 띄워 휴대폰으로 스캔합니다.
-2. 끄려면 터미널에서 `Ctrl+C`를 누릅니다.
-
-터널 모드는 [cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/)가 필요합니다(`winget install --id Cloudflare.cloudflared`).
-터널 주소(`https://*.trycloudflare.com`)는 **스크립트를 새로 실행할 때마다 바뀝니다.** 켜 둔 동안에는 같은 QR을 계속 쓸 수 있지만, 다시 켜면 새 `qr.png`를 보여 줘야 합니다. 주소를 아는 사람은 누구나 접속할 수 있으니 시연이 끝나면 종료하세요.
-핫스팟 방식은 PC를 핫스팟에 먼저 연결한 뒤 실행해야 하고, Windows 방화벽에서 개인 네트워크 접속을 허용해야 합니다.
-
 ### 시연 당일 순서
 
 1. 아침에 인터넷을 연결하고 `warm_cache.py`를 실행합니다.
-2. PC를 인터넷(또는 핫스팟)에 연결하고 `전시 실행(터널).bat`을 실행합니다.
-3. `qr.png`를 띄우고 휴대폰 데이터로 한 번 접속해 봅니다.
-4. 시연 중에는 PC 절전과 화면 꺼짐을 막고 충전기를 연결해 둡니다.
+2. `streamlit run app.py`로 앱을 켜고 브라우저에서 http://localhost:8501 을 엽니다.
+3. 시연 중에는 PC 절전과 화면 꺼짐을 막고 충전기를 연결해 둡니다.
 
 ## 테스트
 
@@ -85,6 +68,4 @@ KRX 계정이 없으면 내장 시연 종목 20개만 이름으로 검색되고(
 | `src/db.py` | SQLite (`data/finsight.db`) |
 | `src/ui.py` | 화면 구성 요소 |
 | `scripts/warm_cache.py` | 시연 데이터 미리 채우기 |
-| `scripts/serve_kiosk.ps1` | 전시 모드 실행 (핫스팟 / `-Tunnel`) |
-| `scripts/make_qr.py` | 접속 주소 QR(`qr.png`) 생성 |
-| `*.bat`, `.vscode/tasks.json` | 더블클릭·VS Code 실행 바로가기 |
+| `.vscode/tasks.json` | VS Code 실행 바로가기 |
