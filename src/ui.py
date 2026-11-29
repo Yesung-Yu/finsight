@@ -9,9 +9,11 @@ import streamlit as st
 
 UP, DOWN, FLAT = "#d6293e", "#1e5bd6", "#8a8f98"  # 국내 증시 관례: 상승 빨강, 하락 파랑
 BADGE = {"호재": UP, "악재": DOWN, "중립": FLAT}
+# 차트 기간 버튼의 이름과 달력 기준 일수.
 PERIODS = {"1주": 7, "1개월": 30, "3개월": 91}
 MARKET_NAMES = {"KOSPI": "코스피", "KOSDAQ": "코스닥", "KONEX": "코넥스"}
 
+# 지표 이름 옆 도움말. 투자 초보 관람객도 이해할 수 있는 문장으로 쓴다.
 TOOLTIPS = {
     "시가총액": "회사 전체의 가격입니다. 주가 × 발행 주식 수로 계산합니다.",
     "거래량": "가장 최근 거래일에 사고팔린 주식 수입니다. 많을수록 관심이 많다는 뜻입니다.",
@@ -21,6 +23,9 @@ TOOLTIPS = {
     "52주 최저": "최근 1년(52주) 동안 가장 낮았던 가격입니다.",
 }
 
+# 화면 디자인. fs-로 시작하는 클래스는 이 프로젝트에서 만든 것이고, data-testid는 Streamlit 내부 요소를 가리킨다.
+# st-key-fs-indicator-cards는 st.container(key="fs-indicator-cards")에 Streamlit이 붙여 주는 클래스다.
+# !important는 Streamlit 기본 스타일을 덮어쓰기 위해 쓴다.
 CSS = """
 <style>
 [data-testid="stToolbarActions"], [data-testid="stDecoration"] {display: none !important;}
@@ -87,6 +92,7 @@ def big_won(v) -> str:
     """시가총액: 조/억 단위"""
     if v is None:
         return "-"
+    # 억 단위로 바꾼 뒤 10000으로 나눈 몫이 조, 나머지가 억이다. 예: 1,315조 4,127억 → (1315, 4127)
     jo, eok = divmod(round(v / 1e8), 10000)
     if jo:
         return f"{jo:,}조 {eok:,}억원" if eok else f"{jo:,}조원"
@@ -108,12 +114,14 @@ def shares(v) -> str:
     return "-" if v is None else f"{v:,.0f}주"
 
 
+# 등락 값에 맞는 색. 상승 빨강, 하락 파랑, 보합 회색.
 def color_of(change: float) -> str:
     return UP if change > 0 else DOWN if change < 0 else FLAT
 
 
 # ---------- 왼쪽: 시세 ----------
 def stock_header(stock: dict, quote: dict | None) -> None:
+    # html.escape: 외부에서 온 글자가 HTML 태그로 해석되지 않게 막는다. 이 파일의 다른 곳도 같다.
     market = MARKET_NAMES.get(stock.get("market") or "", "-")
     st.markdown(
         f'<p class="fs-name">{html.escape(stock["name"])}'
@@ -137,10 +145,13 @@ def price_chart(prices: pd.DataFrame, period: str) -> None:
     if prices.empty:
         st.info("시세 데이터가 없습니다.")
         return
+    # 오늘이 아니라 마지막 거래일에서 기간만큼 거슬러 올라간다. 저장된 데이터만 있어도 기간이 맞게 나온다.
     start = prices.index[-1] - pd.Timedelta(days=PERIODS[period])
     df = prices[prices.index > start]
+    # 선택한 기간의 처음과 끝을 비교해 선 색을 정한다.
     color = color_of(df["close"].iloc[-1] - df["close"].iloc[0])
     fig = go.Figure(go.Scatter(
+        # 점이 적으면(1주) 날짜별 점을 함께 찍어 읽기 쉽게 한다.
         x=df.index, y=df["close"], mode="lines+markers" if len(df) <= 10 else "lines",
         line=dict(color=color, width=2.4), marker=dict(size=6),
         hovertemplate="%{x|%Y-%m-%d}<br>종가 %{y:,.0f}원<extra></extra>",
@@ -168,9 +179,11 @@ def indicator_cards(fund: dict | None, quote: dict | None) -> None:
         "52주 최저": won(fund.get("low_52w")),
     }
     items = list(values.items())
+    # PC용 카드. 같은 값을 카드와 목록 두 가지로 그려 두고, CSS가 화면 폭에 맞는 쪽만 보여 준다.
     with st.container(key="fs-indicator-cards"):
         for row in (items[:3], items[3:]):
             for col, (label, value) in zip(st.columns(3), row):
+                # 카드는 폭이 좁아 시가총액을 줄여 쓴다. 목록에는 위 values의 전체 표기를 쓴다.
                 if label == "시가총액":
                     value = big_won_short(fund.get("market_cap"))
                 col.metric(label, value, help=TOOLTIPS[label], border=True)
@@ -189,6 +202,7 @@ def sentiment_bar(counts: dict[str, int]) -> None:
     if total == 0:
         st.caption("판정된 뉴스가 없습니다.")
         return
+    # 개수 비율만큼 폭을 준 막대 조각을 이어 붙인다. 0건인 항목은 조각을 만들지 않는다.
     segs = "".join(
         f'<div style="width:{n / total * 100:.1f}%;background:{BADGE[k]}">{k} {n}</div>'
         for k, n in counts.items() if n
@@ -201,6 +215,7 @@ def sentiment_bar(counts: dict[str, int]) -> None:
                 unsafe_allow_html=True)
 
 
+# "2026-11-02 09:30:00" → "11-02 09:30"
 def _short_time(ts: str | None) -> str:
     return ts[5:16] if ts else ""
 
@@ -209,6 +224,7 @@ def news_card(n: dict) -> None:
     sentiment = n.get("sentiment")
     badge = (f'<span class="fs-badge" style="background:{BADGE[sentiment]}">{sentiment}</span>'
              if sentiment else '<span class="fs-badge" style="background:#c4c7cc">분석 전</span>')
+    # 요약은 줄바꿈으로 구분되어 저장되어 있어 줄마다 목록 항목으로 만든다. 분석 전 기사는 요약이 없다.
     lines = [l for l in (n.get("summary") or "").split("\n") if l.strip()]
     summary = ("<ul class='fs-summary'>" + "".join(f"<li>{html.escape(l)}</li>" for l in lines) + "</ul>"
                if lines else "")
@@ -224,6 +240,7 @@ def news_card(n: dict) -> None:
         )
 
 
+# 면책 문구. 프로젝트 필수 요건이므로 지우지 않는다.
 def footer() -> None:
     st.markdown(
         '<div class="fs-footer">이 사이트는 정보 제공을 목적으로 하며 투자 추천이나 매수·매도 신호를 제공하지 않습니다. '

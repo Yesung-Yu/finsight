@@ -8,21 +8,40 @@ from __future__ import annotations
 
 import contextlib
 import io
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
 import pandas as pd
 from dotenv import load_dotenv
 
+# 실행 위치와 상관없이 프로젝트 루트의 .env를 찾도록 이 파일 기준으로 경로를 만든다.
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")  # pykrx가 import 시점에 KRX_ID/KRX_PW를 읽으므로 먼저
 
-try:
-    with contextlib.redirect_stdout(io.StringIO()):  # pykrx의 로그인 안내 출력 숨김
-        from pykrx import stock as krx
-except Exception:  # KRX 계정이 있으면 import 때 로그인하므로 오프라인에서는 실패한다. 캐시로 계속 동작한다.
-    krx = None
+# KRX 서버가 간헐적으로 503을 돌려주므로 몇 번 다시 시도한다.
+KRX_ATTEMPTS = 3
+KRX_RETRY_DELAY = 2  # 초
 
-from src import db
+
+def _import_krx():
+    """pykrx를 불러온다. 실패하면 None이고, 이때는 캐시로 계속 동작한다."""
+    for attempt in range(KRX_ATTEMPTS):
+        if attempt:
+            time.sleep(KRX_RETRY_DELAY)
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):  # pykrx의 로그인 안내 출력 숨김
+                from pykrx import stock
+            return stock
+        except ValueError:  # 503이면 로그인 응답이 HTML이라 JSONDecodeError(ValueError의 하위 클래스)가 난다.
+            continue
+        except Exception:  # KRX 계정이 있으면 import 때 로그인하므로 오프라인에서는 실패한다. 기다리지 않고 넘어간다.
+            return None
+    return None
+
+
+krx = _import_krx()
+
+from src import db  # noqa: E402
 
 # KRX 로그인이 없을 때도 검색되도록 내장한 시연 종목
 DEMO_STOCKS = [
@@ -61,10 +80,29 @@ def _quiet(func, *args, **kwargs):
         return func(*args, **kwargs)
 
 
+def _krx_call(func, *args, **kwargs):
+    """pykrx 조회. 503은 로그인 중이면 예외로, 조회 중이면 빈 표로 나타나므로 둘 다 다시 시도한다."""
+    result = None
+    for attempt in range(KRX_ATTEMPTS):
+        if attempt:
+            time.sleep(KRX_RETRY_DELAY)
+        try:
+            result = _quiet(func, *args, **kwargs)
+        except ValueError:
+            if attempt == KRX_ATTEMPTS - 1:
+                raise
+            continue
+        if result is not None and not result.empty:
+            return result
+    return result
+
+
 def _ymd(d: datetime) -> str:
     return d.strftime("%Y%m%d")
 
 
+# 값을 숫자로 바꾼다. 숫자가 아니거나 NaN이거나 0이면 None(화면에서 "-")으로 처리한다.
+# 시가총액이나 PER이 0이라는 것은 실제 값이 아니라 값이 없다는 뜻으로 본다.
 def _num(value) -> float | None:
     try:
         v = float(value)
@@ -79,6 +117,7 @@ STOCK_LIST_MAX_AGE = timedelta(days=7)
 
 def ensure_stock_list(conn) -> int:
     """종목 목록을 DB에 채운다. 7일마다 새로 받고, KRX 로그인이 안 되면 시연 종목만 넣는다."""
+    # 내장 종목은 항상 먼저 넣어 둔다. KRX 로그인이 안 돼도 이 종목들은 검색된다.
     db.save_stocks(conn, DEMO_STOCKS + WARM_EXTRA_STOCKS)
     updated = db.get_meta(conn, "stock_list_updated")
     if updated and datetime.now() - datetime.fromisoformat(updated) < STOCK_LIST_MAX_AGE:
@@ -86,6 +125,7 @@ def ensure_stock_list(conn) -> int:
     rows = []
     try:
         for market in ("KOSPI", "KOSDAQ"):
+            # 코스피와 코스닥의 전체 종목을 받는다. krx가 None이면 AttributeError가 나서 아래 except로 간다.
             for code in _quiet(krx.get_market_ticker_list, market=market):
                 rows.append((code, _quiet(krx.get_market_ticker_name, code), market))
     except Exception:
@@ -101,6 +141,7 @@ def resolve(conn, query: str):
     q = query.strip()
     if not q:
         return None
+    # 6자리 숫자는 종목코드로 보고, 그 외에는 종목명으로 찾는다.
     if q.isdigit() and len(q) == 6:
         row = db.get_stock(conn, q)
         if row:
@@ -119,12 +160,17 @@ def resolve(conn, query: str):
 # ---------- FR-2~4 시세·지표 ----------
 def fetch_prices(code: str, days: int = 400) -> pd.DataFrame:
     """최근 days일 일별 시세. 실패하면 예외."""
+    global krx
+    if krx is None:  # 앱을 켤 때 연결하지 못했어도 수집할 때 다시 시도한다.
+        krx = _import_krx()
     if krx is None:
-        raise RuntimeError("KRX에 연결하지 못했습니다. 인터넷 연결 후 앱을 다시 실행해 주세요.")
+        raise RuntimeError("KRX에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.")
     end = datetime.now()
-    df = _quiet(krx.get_market_ohlcv, _ymd(end - timedelta(days=days)), _ymd(end), code)
+    # OHLCV는 시가·고가·저가·종가·거래량이다. 52주 최고·최저를 계산하려고 1년보다 넉넉한 400일을 받는다.
+    df = _krx_call(krx.get_market_ohlcv, _ymd(end - timedelta(days=days)), _ymd(end), code)
     if df is None or df.empty:
         raise RuntimeError(f"{code} 시세를 가져오지 못했습니다.")
+    # 한글 열 이름을 DB에서 쓰는 영어 이름으로 바꾸고, 필요한 열만 남긴다.
     df = df.rename(columns=PRICE_COLUMNS)[list(PRICE_COLUMNS.values())]
     df = df[df["close"] > 0]  # 거래정지일 제거
     df.index = pd.to_datetime(df.index)
@@ -133,6 +179,7 @@ def fetch_prices(code: str, days: int = 400) -> pd.DataFrame:
 
 def fetch_fundamentals(code: str, prices: pd.DataFrame) -> dict:
     """투자 지표. 받지 못한 값은 None."""
+    # 장이 쉬는 날에도 값이 있도록 오늘이 아니라 마지막 거래일을 기준으로 한다.
     last_date = prices.index[-1]
     year_ago = last_date - pd.Timedelta(days=365)
     recent = prices[prices.index > year_ago]
@@ -145,13 +192,14 @@ def fetch_fundamentals(code: str, prices: pd.DataFrame) -> dict:
     }
     d = _ymd(last_date)
     try:
-        cap = _quiet(krx.get_market_cap, d, d, code)
+        # 시가총액과 PER·PBR은 KRX 로그인이 필요하다. 실패해도 None으로 두고 나머지 값은 그대로 보여 준다.
+        cap = _krx_call(krx.get_market_cap, d, d, code)
         if cap is not None and not cap.empty:
             result["market_cap"] = _num(cap["시가총액"].iloc[-1])
     except Exception:
         pass
     try:
-        fund = _quiet(krx.get_market_fundamental, d, d, code)
+        fund = _krx_call(krx.get_market_fundamental, d, d, code)
         if fund is not None and not fund.empty:
             result["per"] = _num(fund["PER"].iloc[-1])
             result["pbr"] = _num(fund["PBR"].iloc[-1])
@@ -172,6 +220,7 @@ def quote(prices: pd.DataFrame) -> dict | None:
     """현재가(최근 종가)와 전일 대비 등락."""
     if prices.empty:
         return None
+    # iloc[-1]은 마지막 거래일, iloc[-2]는 그 전날이다. 상장 첫날처럼 하루치뿐이면 등락을 0으로 계산한다.
     close = float(prices["close"].iloc[-1])
     prev = float(prices["close"].iloc[-2]) if len(prices) > 1 else close
     change = close - prev

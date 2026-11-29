@@ -7,6 +7,7 @@ import sys
 import time
 from pathlib import Path
 
+# scripts 폴더에서 실행해도 프로젝트의 src 패키지를 찾을 수 있게 경로를 추가한다.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src import db, market, service  # noqa: E402
@@ -26,6 +27,7 @@ def main(queries: list[str]) -> None:
             print(f"- {q}: 종목을 찾을 수 없음")
             continue
         t = time.time()
+        # get_view와 달리 오늘 갱신 여부를 따지지 않고 항상 새로 수집한다. 이미 저장된 기사는 다시 분석하지 않는다.
         errors = service.update_stock(conn, stock, summarizer, analyzer)
         news = service.latest_news(conn, stock["code"])
         analyzed = sum(1 for n in news if n["summary"] is not None)

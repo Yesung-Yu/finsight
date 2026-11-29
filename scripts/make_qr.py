@@ -13,6 +13,7 @@ import qrcode
 
 def lan_ip() -> str:
     """외부로 나가는 경로의 IP를 얻는다. 실제로 패킷을 보내지는 않는다."""
+    # UDP 소켓은 connect해도 패킷을 보내지 않고, 운영체제가 그 목적지로 나갈 때 쓸 내 IP만 정한다.
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         s.connect(("10.255.255.255", 1))
         return s.getsockname()[0]
@@ -20,6 +21,7 @@ def lan_ip() -> str:
 
 def main() -> None:
     arg = sys.argv[1] if len(sys.argv) > 1 else "8501"
+    # 터널 모드는 https 주소를 그대로 받고, 핫스팟 모드는 포트 번호로 이 PC의 주소를 만든다.
     url = arg if arg.startswith("http") else f"http://{lan_ip()}:{arg}"
     out = Path(__file__).resolve().parent.parent / "qr.png"
     qrcode.make(url, box_size=12, border=3).save(out)
