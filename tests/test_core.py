@@ -1,7 +1,9 @@
 """외부 요청·모델 없이 돌아가는 단위 테스트. 실행: python -m pytest"""
+import builtins
 import importlib
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pandas as pd
 import pytest
@@ -132,3 +134,72 @@ def test_market_loads_when_pykrx_import_fails(monkeypatch):
             market.fetch_prices("005930")
     importlib.reload(market)
     assert market.krx is not None
+
+
+def test_import_krx_retries_on_503_only(monkeypatch):
+    """503(JSON 오류)이면 다시 시도하고, 인터넷 연결 오류면 기다리지 않고 포기한다."""
+    monkeypatch.setattr(market.time, "sleep", lambda s: None)
+    real_import = builtins.__import__
+    calls = []
+
+    def fake_import(error):
+        def _import(name, *args, **kwargs):
+            if name != "pykrx":
+                return real_import(name, *args, **kwargs)
+            calls.append(name)
+            if error is not None and (error is ConnectionError or len(calls) == 1):
+                raise error("로그인 실패")
+            return SimpleNamespace(stock="stock")
+        return _import
+
+    monkeypatch.setattr(builtins, "__import__", fake_import(ValueError))
+    assert market._import_krx() == "stock"
+    assert len(calls) == 2
+
+    calls.clear()
+    monkeypatch.setattr(builtins, "__import__", fake_import(ConnectionError))
+    assert market._import_krx() is None
+    assert len(calls) == 1
+
+
+def test_krx_call_retries_on_503(monkeypatch):
+    monkeypatch.setattr(market.time, "sleep", lambda s: None)
+    data = pd.DataFrame({"시가총액": [100]})
+
+    def flaky(results):
+        def call():
+            r = results.pop(0)
+            if isinstance(r, Exception):
+                raise r
+            return r
+        return call
+
+    # 로그인 중 503은 예외로, 조회 중 503은 빈 표로 나타난다.
+    assert market._krx_call(flaky([ValueError("503"), pd.DataFrame(), data])) is data
+    assert market._krx_call(flaky([pd.DataFrame()] * 3)).empty
+    with pytest.raises(ValueError):
+        market._krx_call(flaky([ValueError("503")] * 3))
+
+
+def test_fundamentals_keep_last_values_when_fetch_fails(conn):
+    good = {"market_cap": 1000.0, "per": 10.0, "pbr": 1.5, "high_52w": 120.0, "low_52w": 90.0}
+    db.save_fundamentals(conn, "005930", "2026-10-30", good)
+    db.save_fundamentals(conn, "005930", "2026-11-03",
+                         {"market_cap": None, "per": None, "pbr": None, "high_52w": 130.0, "low_52w": 90.0})
+    f = db.load_latest_fundamentals(conn, "005930")
+    assert (f["market_cap"], f["per"], f["pbr"]) == (1000.0, 10.0, 1.5)
+    assert f["high_52w"] == 130.0  # 시세로 계산한 값은 최신 값을 쓴다
+
+
+def test_fundamentals_loss_making_per_not_replaced(conn):
+    db.save_fundamentals(conn, "005930", "2026-10-30", {"market_cap": 1000.0, "per": 10.0, "pbr": 1.5})
+    db.save_fundamentals(conn, "005930", "2026-11-03", {"market_cap": 900.0, "per": None, "pbr": 1.2})
+    f = db.load_latest_fundamentals(conn, "005930")
+    assert (f["market_cap"], f["per"], f["pbr"]) == (900.0, None, 1.2)
+
+
+def test_fundamentals_same_day_failure_keeps_values(conn):
+    db.save_fundamentals(conn, "005930", "2026-11-03", {"market_cap": 1000.0, "per": 10.0, "pbr": 1.5, "high_52w": 120.0})
+    db.save_fundamentals(conn, "005930", "2026-11-03", {"market_cap": None, "per": None, "pbr": None, "high_52w": 130.0})
+    f = db.load_latest_fundamentals(conn, "005930")
+    assert (f["market_cap"], f["per"], f["high_52w"]) == (1000.0, 10.0, 130.0)
